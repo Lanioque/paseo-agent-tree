@@ -1,3 +1,4 @@
+import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useRef, useState, type ReactNode } from "react";
 import { Text, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView as NativeScrollView } from "react-native";
@@ -5,6 +6,7 @@ import type { AgentNode, AgentSteps, SessionTree, Step, Tokens } from "../shared
 import { useDelay, useSecondTick } from "./clock";
 import { elapsedMs, formatDuration, shortModel, stepName, stepTitle, sumTokens, tokenBreakdown, transcriptFooter } from "./format";
 import { errorLook, notFoundLook, runLooks, stepIcon, stepStatusLooks, toneColor, type Look } from "./looks";
+import { messages, type Translate } from "./messages";
 import { Chevron, Elapsed, Glyph, Heading, MonoBlock, Notice, TextLink, Touchable } from "./primitives";
 import { DETAIL_STEP_LIMIT, useAgentSteps } from "./queries";
 import { sameFlat, stepDuration } from "./rows";
@@ -31,7 +33,7 @@ interface HeaderModel {
   sessionId: string | null;
 }
 
-function nodeHeader(node: AgentNode): HeaderModel {
+function nodeHeader(node: AgentNode, t: Translate): HeaderModel {
   return {
     label: node.label,
     look: runLooks[node.status],
@@ -39,8 +41,8 @@ function nodeHeader(node: AgentNode): HeaderModel {
       node.model ? shortModel(node.model) : "",
       node.phase ?? "",
       node.agentType ?? "",
-      node.effort ? `effort ${node.effort}` : "",
-      node.background ? "background" : "",
+      node.effort ? t("effort", { effort: node.effort }) : "",
+      node.background ? t("background") : "",
     ].filter(Boolean),
     startedAt: node.startedAt,
     endedAt: node.status === "running" ? null : node.endedAt ?? node.lastActivityAt,
@@ -52,12 +54,12 @@ function nodeHeader(node: AgentNode): HeaderModel {
   };
 }
 
-function mainHeader(tree: SessionTree | undefined, main: MainAgentInfo): HeaderModel {
+function mainHeader(tree: SessionTree | undefined, main: MainAgentInfo, t: Translate): HeaderModel {
   const session = tree?.main ?? null;
   return {
     label: main.title,
     look: main.look,
-    meta: ["Main session", tree?.model ? shortModel(tree.model) : ""].filter(Boolean),
+    meta: [t("mainSession"), tree?.model ? shortModel(tree.model) : ""].filter(Boolean),
     startedAt: main.startedAt,
     endedAt: main.live ? null : main.endedAt,
     live: main.live,
@@ -97,20 +99,24 @@ function findNode(tree: SessionTree | undefined, open: OpenAgent): AgentNode | n
 
 /** "12 tool calls · 45.2k tokens · 1m 23s", the time ticking while it runs. */
 function CounterLine({ model }: { model: HeaderModel }) {
+  const translation = useTranslation(messages);
+  const { t } = translation;
   const { colors, shown } = useView();
   const now = useSecondTick(model.live && shown);
   if (model.toolCalls === null || model.tokens === null) return null;
   const ms = model.live || model.endedAt !== null ? elapsedMs(model.startedAt, model.live ? null : model.endedAt, now) : null;
   return (
     <Text style={[text("footnote", colors.foregroundMuted), tabular]}>
-      {transcriptFooter(model.toolCalls, sumTokens(model.tokens), ms === null ? "" : formatDuration(ms))}
+      {transcriptFooter(model.toolCalls, sumTokens(model.tokens), ms === null ? "" : formatDuration(ms, t), translation)}
     </Text>
   );
 }
 
 function DetailHeader({ model }: { model: HeaderModel }) {
+  const translation = useTranslation(messages);
+  const { t } = translation;
   const { colors } = useView();
-  const breakdown = model.tokens ? tokenBreakdown(model.tokens, model.context) : "";
+  const breakdown = model.tokens ? tokenBreakdown(model.tokens, model.context, translation) : "";
   return (
     <View style={{ paddingHorizontal: row.padX, gap: space.xxs }}>
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: row.gap }}>
@@ -123,13 +129,13 @@ function DetailHeader({ model }: { model: HeaderModel }) {
       </View>
       <View style={{ paddingLeft: titleIndent - row.padX, gap: space.xxs }}>
         <Text numberOfLines={2} style={text("footnote", colors.foregroundMuted)}>
-          {[model.look.word, ...model.meta].join(" · ")}
+          {[model.look.word(t), ...model.meta].join(" · ")}
         </Text>
         <CounterLine model={model} />
         {breakdown !== "" ? <Text style={[text("footnote", colors.foregroundMuted), tabular]}>{breakdown}</Text> : null}
         {model.sessionId ? (
           <Text selectable numberOfLines={1} style={[text("footnote", colors.foregroundMuted), tabular]}>
-            {`Claude session ${model.sessionId}`}
+            {t("claudeSession", { id: model.sessionId })}
           </Text>
         ) : null}
       </View>
@@ -141,12 +147,13 @@ function DetailHeader({ model }: { model: HeaderModel }) {
 const isLong = (value: string) => value.split("\n").length > 4 || value.length > 320;
 
 function PromptSection({ prompt }: { prompt: string }) {
+  const { t } = useTranslation(messages);
   const { colors } = useView();
   const [open, setOpen] = useState(false);
   const long = isLong(prompt);
   return (
     <View style={{ gap: space.xs }}>
-      <Heading title="Prompt" right={long ? <TextLink label={open ? "Show less" : "Show all"} onPress={() => setOpen(!open)} /> : undefined} />
+      <Heading title={t("prompt")} right={long ? <TextLink label={t(open ? "showLess" : "showAll")} onPress={() => setOpen(!open)} /> : undefined} />
       <Text selectable numberOfLines={open || !long ? undefined : 4} style={[text("body", colors.foreground), { paddingHorizontal: row.padX }]}>
         {prompt}
       </Text>
@@ -163,19 +170,20 @@ interface StepRowProps {
 /** One step on a 26 px line: tool glyph, name, subject, time; pressing it shows its input and result. */
 const StepRow = memo(
   function StepRow({ step, open, onToggle }: StepRowProps) {
+    const { t } = useTranslation(messages);
     const { colors, compact } = useView();
     const status = stepStatusLooks[step.status];
-    const name = stepName(step);
+    const name = stepName(step, t);
     const title = stepTitle(step);
     const expandable = step.detail !== null || step.resultPreview !== null || title.length > 60;
     const iconColor = step.status === "ok" ? colors.foregroundMuted : toneColor(status.tone, colors);
-    const duration = stepDuration(step);
+    const duration = stepDuration(step, t);
     const line = (
       <View style={{ flexDirection: "row", alignItems: "flex-start", paddingHorizontal: row.padX, paddingVertical: compact ? (row.touch - row.line) / 2 : 0 }}>
         <View
           accessible
           accessibilityRole="image"
-          accessibilityLabel={status.word}
+          accessibilityLabel={status.word(t)}
           style={{ width: row.glyph, height: row.line, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name={step.status === "running" ? status.icon : stepIcon(step)} size={12} color={iconColor} />
@@ -190,7 +198,7 @@ const StepRow = memo(
           {step.status === "running" ? (
             <Elapsed startedAt={step.at} endedAt={null} live />
           ) : step.status === "error" ? (
-            <Text style={text("footnote", colors.statusDanger)}>Error</Text>
+            <Text style={text("footnote", colors.statusDanger)}>{t("error")}</Text>
           ) : duration !== "" ? (
             <Text style={[text("footnote", colors.foregroundMuted), tabular]}>{duration}</Text>
           ) : null}
@@ -200,14 +208,14 @@ const StepRow = memo(
         </View>
       </View>
     );
-    const label = [name, title, status.word, duration].filter(Boolean).join(", ");
+    const label = [name, title, status.word(t), duration].filter(Boolean).join(", ");
     return (
       <View>
         {expandable ? (
           <Touchable
             onPress={() => onToggle(step.id)}
             label={label}
-            hint={open ? "Hides the input and result" : "Shows the input and result"}
+            hint={t(open ? "hideInputResult" : "showInputResult")}
             expanded={open}
             style={{ borderRadius: row.radius }}
           >
@@ -224,7 +232,7 @@ const StepRow = memo(
             {step.resultPreview !== null ? (
               <View style={{ gap: space.xxs }}>
                 <Text style={text("footnote", step.status === "error" ? colors.statusDanger : colors.foregroundMuted)}>
-                  {step.status === "error" ? "Error" : "Result"}
+                  {t(step.status === "error" ? "error" : "result")}
                 </Text>
                 <MonoBlock value={step.resultPreview} />
               </View>
@@ -238,6 +246,7 @@ const StepRow = memo(
 );
 
 function StepsSection({ steps, onNewest }: { steps: AgentSteps; onNewest(): void }) {
+  const { t } = useTranslation(messages);
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
   const toggle = useCallback(
     (id: string) =>
@@ -252,12 +261,12 @@ function StepsSection({ steps, onNewest }: { steps: AgentSteps; onNewest(): void
   return (
     <View style={{ gap: space.xs }}>
       <Heading
-        title="Steps"
+        title={t("steps")}
         count={`${steps.steps.length}`}
-        right={steps.steps.length > 8 ? <TextLink label="Newest" accessibilityLabel="Scroll to the newest step" onPress={onNewest} /> : undefined}
+        right={steps.steps.length > 8 ? <TextLink label={t("newest")} accessibilityLabel={t("scrollNewest")} onPress={onNewest} /> : undefined}
       />
-      {steps.truncated ? <Notice sentence={`Older steps are hidden: showing the last ${steps.steps.length}.`} /> : null}
-      {steps.steps.length === 0 ? <Notice sentence="No steps yet." /> : null}
+      {steps.truncated ? <Notice sentence={t("olderSteps", { count: steps.steps.length })} /> : null}
+      {steps.steps.length === 0 ? <Notice sentence={t("noSteps")} /> : null}
       <View>
         {steps.steps.map((step) => (
           <StepRow key={step.id} step={step} open={openIds.has(step.id)} onToggle={toggle} />
@@ -282,6 +291,7 @@ interface AgentDetailProps {
 
 /** One agent's header, prompt, step list and final answer, under a back row to the tree. */
 export function AgentDetail({ hostId, agentId, open, tree, main, agentRunning, onBack }: AgentDetailProps) {
+  const { t } = useTranslation(messages);
   const { colors, compact, shown } = useView();
   const isMain = open.childId === MAIN_CHILD_ID;
   const fallbackNode = findNode(tree, open);
@@ -296,7 +306,7 @@ export function AgentDetail({ hostId, agentId, open, tree, main, agentRunning, o
   const contentHeight = useRef<number | null>(null);
 
   const node = steps?.node ?? fallbackNode;
-  const header = node ? nodeHeader(node) : isMain ? mainHeader(tree, main) : placeholderHeader(open.label);
+  const header = node ? nodeHeader(node, t) : isMain ? mainHeader(tree, main, t) : placeholderHeader(open.label);
   const finished = !(node ? node.status === "running" : agentRunning);
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -322,16 +332,16 @@ export function AgentDetail({ hostId, agentId, open, tree, main, agentRunning, o
 
   let body: ReactNode = null;
   if (steps && !steps.found) {
-    body = <Notice look={notFoundLook} sentence="This agent's transcript was not found. It may have been moved or deleted." onRetry={() => void query.refetch()} />;
+    body = <Notice look={notFoundLook} sentence={t("transcriptMissing")} onRetry={() => void query.refetch()} />;
   } else if (steps) {
     body = (
       <>
-        {query.isError ? <Notice look={errorLook} sentence={`Could not refresh: ${errorMessage(query.error)}`} onRetry={() => void query.refetch()} /> : null}
+        {query.isError ? <Notice look={errorLook} sentence={t("refreshError", { error: errorMessage(query.error) })} onRetry={() => void query.refetch()} /> : null}
         {steps.prompt ? <PromptSection prompt={steps.prompt} /> : null}
         <StepsSection steps={steps} onNewest={scrollToNewest} />
         {finished && steps.finalText ? (
           <View style={{ gap: space.xs }}>
-            <Heading title="Final answer" />
+            <Heading title={t("finalAnswer")} />
             <View style={{ paddingHorizontal: row.padX }}>
               <Markdown>{steps.finalText}</Markdown>
             </View>
@@ -340,9 +350,9 @@ export function AgentDetail({ hostId, agentId, open, tree, main, agentRunning, o
       </>
     );
   } else if (query.isError) {
-    body = <Notice look={errorLook} sentence={`Could not read the steps: ${errorMessage(query.error)}`} onRetry={() => void query.refetch()} />;
+    body = <Notice look={errorLook} sentence={t("readStepsError", { error: errorMessage(query.error) })} onRetry={() => void query.refetch()} />;
   } else if (slowFirstRead) {
-    body = <Notice sentence="Reading the transcript…" />;
+    body = <Notice sentence={t("readingTranscript")} />;
   }
 
   return (
@@ -350,11 +360,11 @@ export function AgentDetail({ hostId, agentId, open, tree, main, agentRunning, o
       <View style={{ paddingHorizontal: panePadX, paddingVertical: space.xxs, borderBottomWidth: hairline, borderBottomColor: colors.border }}>
         <Touchable
           onPress={onBack}
-          label="Back to the agent tree"
+          label={t("backToTree")}
           style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: compact ? row.touch : row.line, paddingHorizontal: row.padX, borderRadius: row.radius }}
         >
           <Icon name="ChevronLeft" size={14} color={colors.foregroundMuted} />
-          <Text style={text("footnote", colors.foregroundMuted, "500")}>Agent tree</Text>
+          <Text style={text("footnote", colors.foregroundMuted, "500")}>{t("tree")}</Text>
           <Text numberOfLines={1} style={[text("footnote", colors.foregroundMuted), { flex: 1 }]}>
             {`/ ${open.label}`}
           </Text>

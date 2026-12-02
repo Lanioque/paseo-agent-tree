@@ -1,10 +1,12 @@
+import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, type ReactNode } from "react";
 import { Text, View, type ViewStyle } from "react-native";
 import type { AgentNode, BackgroundTask, Phase, SessionTree, Todo, Workflow } from "../shared/contract";
 import { AgentRow } from "./agent-row";
 import { parseTime, sumTokens } from "./format";
-import { AGENT_ICON, kindIcons, runLooks, taskKindWords, type Look } from "./looks";
+import { AGENT_ICON, kindIcons, runLooks, taskKindKeys, type Look } from "./looks";
+import { messages } from "./messages";
 import { Cells, Chevron, Elapsed, FootnoteToggle, LineRow, RailSection, SecondLine, Touchable, TrailingText, TypeIcon } from "./primitives";
 import {
   cellsSummary,
@@ -65,22 +67,24 @@ const isOpen = (toggles: Toggles, key: string, fallback: boolean) => toggles[key
  */
 function MainRow({ main, running, tokens, onOpen }: { main: MainAgentInfo; running: number; tokens: number; onOpen(): void }) {
   const { colors } = useView();
-  const parts = summaryParts(running, tokens);
+  const translation = useTranslation(messages);
+  const { t } = translation;
+  const parts = summaryParts(running, tokens, translation);
   const trailing =
     main.look.tone === "danger" ? (
-      <Text style={text("footnote", colors.statusDanger)}>{main.look.word}</Text>
+      <Text style={text("footnote", colors.statusDanger)}>{main.look.word(t)}</Text>
     ) : (
       <Elapsed startedAt={main.startedAt} endedAt={main.endedAt} live={main.live} />
     );
   return (
     <LineRow
       leading={<TypeIcon name={AGENT_ICON} />}
-      title="Main"
+      title={t("main")}
       trailing={trailing}
       second={<SecondLine parts={parts} />}
       onPress={onOpen}
-      label={["Main session", main.look.word, ...parts.map((part) => part.text)].join(", ")}
-      hint="Opens the main session's steps"
+      label={[t("mainSession"), main.look.word(t), ...parts.map((part) => part.text)].join(", ")}
+      hint={t("mainSteps")}
     />
   );
 }
@@ -103,6 +107,7 @@ function RowList<T>({
   onToggle(key: string, open: boolean): void;
   render(item: T): ReactNode;
 }) {
+  const { t } = useTranslation(messages);
   const { shown, folded } = splitRows(items, timing, fold);
   const finishedKey = `finished:${scope}`;
   const moreKey = `more:${scope}`;
@@ -116,14 +121,14 @@ function RowList<T>({
       {head.rows.map(render)}
       {folded.length > 0 ? (
         <FootnoteToggle
-          label={`${folded.length} finished`}
+          label={t("finishedCount", { count: folded.length })}
           onPress={() => onToggle(finishedKey, !finishedOpen)}
           expanded={finishedOpen}
-          hint={finishedOpen ? "Hides the finished rows" : "Shows the finished rows"}
+          hint={t(finishedOpen ? "hideFinished" : "showFinished")}
         />
       ) : null}
       {tail.rows.map(render)}
-      {more ? <FootnoteToggle label={showAll ? "Show less" : "Show more"} onPress={() => onToggle(moreKey, !showAll)} /> : null}
+      {more ? <FootnoteToggle label={t(showAll ? "showLess" : "showMore")} onPress={() => onToggle(moreKey, !showAll)} /> : null}
     </View>
   );
 }
@@ -158,7 +163,8 @@ const WorkflowHeader = memo(
     expanded: boolean;
     onToggle(key: string, open: boolean): void;
   }) {
-    const trailing = trailingFor(status, spanMs(startedAt, endedAt));
+    const { t } = useTranslation(messages);
+    const trailing = trailingFor(status, spanMs(startedAt, endedAt), t);
     return (
       <LineRow
         leading={<TypeIcon name={kindIcons.workflow} />}
@@ -167,13 +173,13 @@ const WorkflowHeader = memo(
         second={
           <View>
             <SecondLine parts={parts} />
-            <Cells cells={cells} summary={cellsSummary(cells)} />
+            <Cells cells={cells} summary={cellsSummary(cells, t)} />
           </View>
         }
         onPress={() => onToggle(toggleKey, !expanded)}
         expanded={expanded}
         label={label}
-        hint={expanded ? "Collapses the workflow" : "Expands the workflow"}
+        hint={t(expanded ? "collapseWorkflow" : "expandWorkflow")}
       />
     );
   },
@@ -195,7 +201,8 @@ const workflowKey = (workflow: Workflow) => `wf:${workflow.runId}`;
 /** A phase sub-header: its title and "{done}/{total}"; pressing it folds its agents. */
 function PhaseHeader({ phase, title, open, onToggle }: { phase: Phase; title: string; open: boolean; onToggle(): void }) {
   const { colors, compact } = useView();
-  const progress = phaseProgress(phase);
+  const { t } = useTranslation(messages);
+  const progress = phaseProgress(phase, t);
   const color = phase.status === "running" ? colors.foreground : phase.status === "failed" ? colors.statusDanger : colors.foregroundMuted;
   const content = (
     <>
@@ -215,7 +222,7 @@ function PhaseHeader({ phase, title, open, onToggle }: { phase: Phase; title: st
     );
   }
   return (
-    <Touchable onPress={onToggle} label={`${title}, ${runLooks[phase.status].word}, ${progress.sentence}`} expanded={open} style={style}>
+    <Touchable onPress={onToggle} label={`${title}, ${runLooks[phase.status].word(t)}, ${progress.sentence}`} expanded={open} style={style}>
       {content}
     </Touchable>
   );
@@ -242,11 +249,13 @@ function agentRow(wiring: Wiring, runId: string | null, node: AgentNode, reactKe
 /** A workflow: its row, and when expanded its phases and agents under a 1 px guide line. */
 function WorkflowBlock({ workflow, now, wiring }: { workflow: Workflow; now: number; wiring: Wiring }) {
   const { colors } = useView();
+  const translation = useTranslation(messages);
+  const { t } = translation;
   const key = workflowKey(workflow);
   const running = workflow.status === "running";
   const expanded = isOpen(wiring.toggles, key, running);
   const cells = workflowCells(workflow, now);
-  const parts = workflowParts(workflow, cells);
+  const parts = workflowParts(workflow, cells, translation);
   const look = runLooks[workflow.status];
   const renderAgent = (node: AgentNode) => agentRow(wiring, workflow.runId, node, node.id);
   return (
@@ -258,7 +267,7 @@ function WorkflowBlock({ workflow, now, wiring }: { workflow: Workflow; now: num
         endedAt={workflow.endedAt}
         parts={parts}
         cells={cells}
-        label={[workflow.name, "Workflow", look.word, workflow.description ?? "", ...parts.map((part) => part.text), cells.length > 0 ? cellsSummary(cells) : ""]
+        label={[workflow.name, t("workflow"), look.word(t), workflow.description ?? "", ...parts.map((part) => part.text), cells.length > 0 ? cellsSummary(cells, t) : ""]
           .filter(Boolean)
           .join(", ")}
         toggleKey={key}
@@ -268,7 +277,7 @@ function WorkflowBlock({ workflow, now, wiring }: { workflow: Workflow; now: num
       {expanded ? (
         <View style={{ marginLeft: row.padX + row.glyph / 2, paddingLeft: space.xs, borderLeftWidth: hairline, borderLeftColor: colors.border, marginBottom: space.xs }}>
           {workflow.phases.map((phase) => {
-            const heading = phaseHeading(phase, workflow.phases.length);
+            const heading = phaseHeading(phase, workflow.phases.length, t);
             const phaseKey = `phase:${workflow.runId}:${phase.title}`;
             const phaseOpen = heading === null || isOpen(wiring.toggles, phaseKey, phase.agents.some((agent) => attention.has(agent.status)));
             return (
@@ -304,23 +313,24 @@ function WorkflowBlock({ workflow, now, wiring }: { workflow: Workflow; now: num
 /** A background shell or task: type icon, title, live time, duration or status; under it "exit 1" or "time limit". */
 const TaskRow = memo(
   function TaskRow({ task }: { task: BackgroundTask }) {
+    const { t } = useTranslation(messages);
     const look = runLooks[task.status];
-    const trailing = trailingFor(task.status, spanMs(task.startedAt, task.endedAt));
-    const note = taskNote(task);
+    const trailing = trailingFor(task.status, spanMs(task.startedAt, task.endedAt), t);
+    const note = taskNote(task, t);
     return (
       <LineRow
         leading={<TypeIcon name={kindIcons[task.kind]} />}
         title={task.title}
         trailing={trailing ? <TrailingText trailing={trailing} startedAt={task.startedAt} /> : null}
         second={note !== "" ? <SecondLine parts={[{ text: note, tone: "muted" }]} /> : null}
-        label={[task.title, taskKindWords[task.kind], look.word, trailing?.kind === "duration" ? trailing.text : "", note].filter(Boolean).join(", ")}
+        label={[task.title, t(taskKindKeys[task.kind]), look.word(t), trailing?.kind === "duration" ? trailing.text : "", note].filter(Boolean).join(", ")}
       />
     );
   },
   (before, after) => sameFlat(before.task, after.task),
 );
 
-const todoWords: Record<Todo["status"], string> = { pending: "To do", in_progress: "In progress", completed: "Completed" };
+const todoKeys = { pending: "todoPending", in_progress: "todoInProgress", completed: "completed" } as const;
 
 /** The box of a todo's mark; the timeline stops at its edges. */
 const MARK = 16;
@@ -329,6 +339,7 @@ const MARK = 16;
 const TodoRow = memo(
   function TodoRow({ todo, first, last }: { todo: Todo; first: boolean; last: boolean }) {
     const { colors, compact } = useView();
+    const { t } = useTranslation(messages);
     const current = todo.status === "in_progress";
     const label = current ? todo.activeForm ?? todo.content : todo.content;
     const center = (compact ? (row.touch - row.line) / 2 : 0) + row.line / 2;
@@ -357,7 +368,7 @@ const TodoRow = memo(
           <View
             accessible
             accessibilityRole="image"
-            accessibilityLabel={todoWords[todo.status]}
+            accessibilityLabel={t(todoKeys[todo.status])}
             style={{ width: MARK, height: MARK, alignItems: "center", justifyContent: "center" }}
           >
             {mark}
@@ -366,7 +377,7 @@ const TodoRow = memo(
         title={label}
         titleLines={current ? 2 : 1}
         titleStyle={todo.status === "completed" ? { color: colors.foregroundMuted } : undefined}
-        label={`${label}, ${todoWords[todo.status]}`}
+        label={`${label}, ${t(todoKeys[todo.status])}`}
       />
     );
   },
@@ -374,11 +385,12 @@ const TodoRow = memo(
 );
 
 function EmptyState() {
+  const { t } = useTranslation(messages);
   const { colors } = useView();
   return (
     <View style={{ alignItems: "center", gap: space.md, paddingVertical: space.xl * 2, paddingHorizontal: space.xl }}>
       <Icon name={AGENT_ICON} size={20} color={colors.foregroundMuted} />
-      <Text style={[text("footnote", colors.foregroundMuted), { textAlign: "center" }]}>Background tasks appear here</Text>
+      <Text style={[text("footnote", colors.foregroundMuted), { textAlign: "center" }]}>{t("backgroundEmpty")}</Text>
     </View>
   );
 }
@@ -411,6 +423,7 @@ function renderItem(item: TreeItem, wiring: Wiring, now: number): ReactNode {
  * sections are left out.
  */
 export function TreeBody({ tree, main, hostId, agentId, toggles, onToggle, onOpen }: TreeBodyProps) {
+  const { t } = useTranslation(messages);
   const items = treeItems(tree);
   const wiring: Wiring = { hostId, agentId, sessionModel: tree.model, toggles, onToggle, onOpen };
   const now = parseTime(tree.generatedAt) ?? 0;
@@ -436,8 +449,8 @@ export function TreeBody({ tree, main, hostId, agentId, toggles, onToggle, onOpe
       {items.length > 0
         ? section(
             "tasks",
-            "Background tasks",
-            sectionSummary(items.map((item) => itemTiming(item).status)),
+            t("backgroundTasks"),
+            sectionSummary(items.map((item) => itemTiming(item).status), t),
             <RowList
               scope="tasks"
               items={items}
@@ -452,8 +465,8 @@ export function TreeBody({ tree, main, hostId, agentId, toggles, onToggle, onOpe
       {tree.todos.length > 0
         ? section(
             "todos",
-            "Progress",
-            `${todosDone} of ${tree.todos.length}`,
+            t("progress"),
+            t("progressCount", { done: todosDone, total: tree.todos.length }),
             <View>
               {tree.todos.map((todo, index) => (
                 <TodoRow key={`${index}-${todo.content}`} todo={todo} first={index === 0} last={index === tree.todos.length - 1} />

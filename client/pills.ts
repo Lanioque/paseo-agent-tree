@@ -1,8 +1,9 @@
-import type { PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
+import type { PluginButtonRegistration, PluginClientContext, PluginText } from "@getpaseo/plugin/client";
 import { runsOverviewRpc } from "../shared/contract";
 import { isForeground, subscribeForeground } from "./foreground";
 import { runningAgents, type OverviewStore } from "./overview";
 import { PANEL_ID, PLUGIN_ICON } from "./ids";
+import { messages } from "./messages";
 import { RUNS_SINCE_HOURS } from "./queries";
 
 const PILL_POLL_MS = 15_000;
@@ -12,14 +13,14 @@ function isClaudeProvider(provider: string): boolean {
   return provider.split("/")[0] === "claude";
 }
 
-const pillLabel = (running: number) => (running > 0 ? `Agents · ${running}` : "Agents");
+const pillLabel = (running: number) => (running > 0 ? messages.message("pillRunning", { count: running }) : messages.message("pill"));
 
 /**
  * One "Agents" pill per Claude agent composer, labelled "Agents · N" while N of its agents run. Every pill reads the
  * same store, fed by one runs.overview poll that runs only while a pill exists and the app is in the foreground.
  */
 export function contributeAgentPills(client: PluginClientContext, store: OverviewStore): () => void {
-  const pills = new Map<string, { registration: PluginButtonRegistration; label: string }>();
+  const pills = new Map<string, { registration: PluginButtonRegistration<PluginText>; running: number }>();
   const lifetime = new AbortController();
   let timer: ReturnType<typeof setInterval> | null = null;
   let reading = false;
@@ -54,10 +55,10 @@ export function contributeAgentPills(client: PluginClientContext, store: Overvie
   function relabel() {
     const sessions = store.sessions();
     for (const [agentId, pill] of pills) {
-      const label = pillLabel(runningAgents(sessions, agentId));
-      if (label === pill.label) continue;
-      pill.label = label;
-      pill.registration.update({ label });
+      const running = runningAgents(sessions, agentId);
+      if (running === pill.running) continue;
+      pill.running = running;
+      pill.registration.update({ label: pillLabel(running) });
     }
   }
 
@@ -75,15 +76,15 @@ export function contributeAgentPills(client: PluginClientContext, store: Overvie
     if (pills.has(agent.id)) return;
     const agentId = agent.id;
     const workspaceId = agent.workspaceId;
-    const label = pillLabel(runningAgents(store.sessions(), agentId));
+    const running = runningAgents(store.sessions(), agentId);
     const registration = client.addComposerPill({
       id: "agents",
       workspaceId,
       agentId,
       button: {
-        title: "Open agent tree",
+        title: messages.message("openTree"),
         icon: PLUGIN_ICON,
-        label,
+        label: pillLabel(running),
         behavior: {
           kind: "action",
           onPress() {
@@ -92,7 +93,7 @@ export function contributeAgentPills(client: PluginClientContext, store: Overvie
         },
       },
     });
-    pills.set(agentId, { registration, label });
+    pills.set(agentId, { registration, running });
   }
 
   function removeAll() {
