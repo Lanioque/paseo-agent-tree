@@ -1,5 +1,6 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import type { BackgroundTask, RunStatus, Step } from "../shared/contract";
+import type { Translate } from "./messages";
 import type { Colors } from "./theme";
 
 // The single table from a state to its Lucide glyph, its colour token and its word. As in Claude Code, finished
@@ -12,7 +13,7 @@ export type Tone = "accent" | "warning" | "danger" | "muted";
 export interface Look {
   icon: string;
   tone: Tone;
-  word: string;
+  word(t: Translate): string;
 }
 
 export function toneColor(tone: Tone, colors: Colors): string {
@@ -29,35 +30,35 @@ export function toneColor(tone: Tone, colors: Colors): string {
 }
 
 export const runLooks: Record<RunStatus, Look> = {
-  running: { icon: "CircleDot", tone: "accent", word: "Running" },
-  done: { icon: "CircleCheck", tone: "muted", word: "Completed" },
-  failed: { icon: "CircleX", tone: "danger", word: "Failed" },
-  stopped: { icon: "CircleSlash", tone: "muted", word: "Stopped" },
-  pending: { icon: "CircleDashed", tone: "muted", word: "Queued" },
-  unknown: { icon: "Circle", tone: "muted", word: "Unknown" },
+  running: { icon: "CircleDot", tone: "accent", word: (t) => t("running") },
+  done: { icon: "CircleCheck", tone: "muted", word: (t) => t("completed") },
+  failed: { icon: "CircleX", tone: "danger", word: (t) => t("failed") },
+  stopped: { icon: "CircleSlash", tone: "muted", word: (t) => t("stopped") },
+  pending: { icon: "CircleDashed", tone: "muted", word: (t) => t("queued") },
+  unknown: { icon: "Circle", tone: "muted", word: (t) => t("unknown") },
 };
 
 /** Paseo's own status of the main agent (useAgent), which can differ from what the transcript shows. */
 const paseoLooks: Record<PluginAgentSnapshot["status"], Look> = {
-  initializing: { icon: "CircleDashed", tone: "muted", word: "Starting" },
-  running: { icon: "CircleDot", tone: "accent", word: "Running" },
-  idle: { icon: "Circle", tone: "muted", word: "Idle" },
-  error: { icon: "CircleX", tone: "danger", word: "Error" },
-  closed: { icon: "CircleSlash", tone: "muted", word: "Closed" },
+  initializing: { icon: "CircleDashed", tone: "muted", word: (t) => t("starting") },
+  running: { icon: "CircleDot", tone: "accent", word: (t) => t("running") },
+  idle: { icon: "Circle", tone: "muted", word: (t) => t("idle") },
+  error: { icon: "CircleX", tone: "danger", word: (t) => t("error") },
+  closed: { icon: "CircleSlash", tone: "muted", word: (t) => t("closed") },
 };
 
 /** lastStatus strings from Paseo agent records (runs.overview), falling back to a neutral look. */
 export function paseoStatusLook(status: string | null): Look {
   if (status !== null && status in paseoLooks) return paseoLooks[status as PluginAgentSnapshot["status"]];
-  return { icon: "Circle", tone: "muted", word: status ?? "Unknown" };
+  return { icon: "Circle", tone: "muted", word: (t) => status ?? t("unknown") };
 }
 
-export const taskKindWords: Record<BackgroundTask["kind"], string> = {
-  shell: "Shell",
-  agent: "Agent",
-  workflow: "Workflow",
-  other: "Task",
-};
+export const taskKindKeys = {
+  shell: "shell",
+  agent: "agent",
+  workflow: "workflow",
+  other: "task",
+} as const satisfies Record<BackgroundTask["kind"], string>;
 
 /** A row's leading icon, as Claude Code's: its agents icon for agents, workflows and other tasks, a terminal for shells. */
 export const AGENT_ICON = "Bot";
@@ -101,10 +102,10 @@ export function stepIcon(step: Pick<Step, "kind" | "tool">): string {
 }
 
 export const stepStatusLooks: Record<Step["status"], Look> = {
-  running: { icon: "CircleDot", tone: "accent", word: "Running" },
-  ok: { icon: "Check", tone: "muted", word: "Done" },
-  error: { icon: "CircleX", tone: "danger", word: "Error" },
+  running: { icon: "CircleDot", tone: "accent", word: (t) => t("running") },
+  ok: { icon: "Check", tone: "muted", word: (t) => t("done") },
+  error: { icon: "CircleX", tone: "danger", word: (t) => t("error") },
 };
 
-export const errorLook: Look = { icon: "CircleX", tone: "danger", word: "Error" };
-export const notFoundLook: Look = { icon: "CircleAlert", tone: "warning", word: "Not available" };
+export const errorLook: Look = { icon: "CircleX", tone: "danger", word: (t) => t("error") };
+export const notFoundLook: Look = { icon: "CircleAlert", tone: "warning", word: (t) => t("notAvailable") };

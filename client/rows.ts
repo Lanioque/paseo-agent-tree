@@ -1,6 +1,7 @@
 import type { AgentNode, BackgroundTask, Phase, RunStatus, SessionTree, Step, Workflow } from "../shared/contract";
-import { formatDuration, parseTime, plural, shortModel, stepLine, sumTokens, tokenCount } from "./format";
+import { formatDuration, parseTime, shortModel, stepLine, sumTokens, tokenCount } from "./format";
 import type { Tone } from "./looks";
+import type { Translate, Translation } from "./messages";
 
 // Pure view-model of the sidebar: which rows show, in what order, and what their lines say. No React, so
 // tests/rows.test.ts runs it in Node.
@@ -103,14 +104,14 @@ export interface Part {
 const muted = (text: string): Part => ({ text, tone: "muted" });
 
 /** The Main row's second line: ["3 running", "1.2M tokens"]. */
-export function summaryParts(running: number, tokens: number): Part[] {
-  return [...(running > 0 ? [muted(`${running} running`)] : []), muted(tokenCount(tokens))];
+export function summaryParts(running: number, tokens: number, translation: Translation): Part[] {
+  return [...(running > 0 ? [muted(translation.t("runningCount", { count: running }))] : []), muted(tokenCount(tokens, translation))];
 }
 
 /** A section's summary while it is collapsed: "2 running", else the number of finished rows. */
-export function sectionSummary(statuses: readonly RunStatus[]): string {
+export function sectionSummary(statuses: readonly RunStatus[], t: Translate): string {
   const running = statuses.filter((status) => status === "running").length;
-  return running > 0 ? `${running} running` : `${statuses.length} finished`;
+  return running > 0 ? t("runningCount", { count: running }) : t("finishedCount", { count: statuses.length });
 }
 
 /** Start to end in ms; null when either end is unknown. */
@@ -126,19 +127,19 @@ export function spanMs(startedAt: string | null, endedAt: string | null): number
  */
 export type Trailing = { kind: "live" } | { kind: "duration"; text: string } | { kind: "word"; word: string; tone: Tone } | null;
 
-export function trailingFor(status: RunStatus, span: number | null): Trailing {
+export function trailingFor(status: RunStatus, span: number | null, t: Translate): Trailing {
   switch (status) {
     case "running":
       return { kind: "live" };
     case "failed":
-      return { kind: "word", word: "Failed", tone: "danger" };
+      return { kind: "word", word: t("failed"), tone: "danger" };
     case "stopped":
-      return { kind: "word", word: "Stopped", tone: "muted" };
+      return { kind: "word", word: t("stopped"), tone: "muted" };
     case "pending":
-      return { kind: "word", word: "Queued", tone: "muted" };
+      return { kind: "word", word: t("queued"), tone: "muted" };
     case "done":
     case "unknown":
-      return span === null ? null : { kind: "duration", text: formatDuration(span) };
+      return span === null ? null : { kind: "duration", text: formatDuration(span, t) };
   }
 }
 
@@ -149,22 +150,27 @@ export const agentSpan = (node: AgentNode) => spanMs(node.startedAt, node.endedA
  * An agent row's second line: what it does now while it runs; once it finished, its model when it differs from the
  * session's and its tokens ("Haiku 4.5", "45.2k tokens"); nothing while queued.
  */
-export function agentSecondLine(node: AgentNode, sessionModel: string | null): Part[] {
+export function agentSecondLine(node: AgentNode, sessionModel: string | null, translation: Translation): Part[] {
+  const { t } = translation;
   if (node.status === "pending") return [];
-  if (node.status === "running") return [muted(node.currentStep ? stepLine(node.currentStep) : "Starting…")];
+  if (node.status === "running") return [muted(node.currentStep ? stepLine(node.currentStep, t) : t("startingEllipsis"))];
   const parts: Part[] = [];
   if (node.model !== null && (sessionModel === null || shortModel(node.model) !== shortModel(sessionModel))) parts.push(muted(shortModel(node.model)));
   const tokens = sumTokens(node.tokens);
-  if (tokens > 0) parts.push(muted(tokenCount(tokens)));
+  if (tokens > 0) parts.push(muted(tokenCount(tokens, translation)));
   return parts;
 }
 
+function exitNote([, code]: RegExpExecArray, t: Translate, status: RunStatus): string {
+  return status === "done" && code === "0" ? "" : t("exitCode", { code });
+}
+
 /** Claude Code's task notification endings, as a short status. Several end the same way, so the order matters. */
-const TASK_ENDINGS: readonly [RegExp, (match: RegExpExecArray) => string][] = [
-  [/completed \(exit code (\d+)[^)]*\)$/, (match) => `exit ${match[1]}`],
-  [/failed with exit code (\d+)$/, (match) => `exit ${match[1]}`],
-  [/was stopped after reaching its background time limit$/, () => "time limit"],
-  [/didn't finish before the previous session ended$/, () => "session ended"],
+const TASK_ENDINGS: readonly [RegExp, (match: RegExpExecArray, t: Translate, status: RunStatus) => string][] = [
+  [/completed \(exit code (\d+)[^)]*\)$/, exitNote],
+  [/failed with exit code (\d+)$/, exitNote],
+  [/was stopped after reaching its background time limit$/, (_, t) => t("timeLimit")],
+  [/didn't finish before the previous session ended$/, (_, t) => t("sessionEnded")],
   [/(?:completed|finished|was stopped|stream ended)$/, () => ""],
 ];
 
@@ -179,15 +185,12 @@ const NOTE_MAX = 40;
  * "exit 0" of a completed command says nothing the duration does not. A sentence that was cut (the server keeps 200
  * characters) or quotes the command HTML-escaped leaves nothing short, so it gives no note.
  */
-export function taskNote(task: Pick<BackgroundTask, "status" | "title" | "summary">): string {
+export function taskNote(task: Pick<BackgroundTask, "status" | "title" | "summary">, t: Translate): string {
   if (task.status === "running" || task.status === "pending" || task.summary === null) return "";
   const summary = task.summary.trim().replace(/\.$/, "");
   for (const [pattern, note] of TASK_ENDINGS) {
     const match = pattern.exec(summary);
-    if (match) {
-      const text = note(match);
-      return task.status === "done" && text === "exit 0" ? "" : text;
-    }
+    if (match) return note(match, t, task.status);
   }
   const quoted = `"${task.title}"`;
   const at = summary.indexOf(quoted);
@@ -197,26 +200,27 @@ export function taskNote(task: Pick<BackgroundTask, "status" | "title" | "summar
 }
 
 /** A finished step's duration, left out under a second so quick reads do not all say "0s". */
-export function stepDuration(step: Pick<Step, "status" | "at" | "endedAt">): string {
+export function stepDuration(step: Pick<Step, "status" | "at" | "endedAt">, t: Translate): string {
   if (step.status === "running") return "";
   const span = spanMs(step.at, step.endedAt);
-  return span === null || span < 1_000 ? "" : formatDuration(span);
+  return span === null || span < 1_000 ? "" : formatDuration(span, t);
 }
 
 /**
  * A workflow row's second line: "6/10 agents", "1 failed", "2 stalled", "1.2M tokens" while it runs, the agent total
  * after. Stalled agents get words as well as their warning cells, so colour is never the only cue.
  */
-export function workflowParts(workflow: Workflow, cells: readonly CellState[]): Part[] {
+export function workflowParts(workflow: Workflow, cells: readonly CellState[], translation: Translation): Part[] {
+  const { t } = translation;
   const { total, done, failed } = workflow.agentCounts;
   const running = workflow.status === "running";
-  if (total === 0) return [muted(running ? "Waiting for agents to start" : "No agents ran")];
-  const parts: Part[] = [muted(running ? `${done}/${total} agents` : plural(total, "agent", "agents"))];
-  if (failed > 0) parts.push({ text: `${failed} failed`, tone: "danger" });
+  if (total === 0) return [muted(t(running ? "waitingForAgents" : "noAgentsRan"))];
+  const parts: Part[] = [muted(running ? t("agentsProgress", { done, total }) : t("agents", { count: total }))];
+  if (failed > 0) parts.push({ text: t("failedCount", { count: failed }), tone: "danger" });
   const stalled = cells.filter((cell) => cell === "stalled").length;
-  if (stalled > 0) parts.push({ text: `${stalled} stalled`, tone: "warning" });
+  if (stalled > 0) parts.push({ text: t("stalledCount", { count: stalled }), tone: "warning" });
   const tokens = sumTokens(workflow.tokens);
-  if (tokens > 0) parts.push(muted(tokenCount(tokens)));
+  if (tokens > 0) parts.push(muted(tokenCount(tokens, translation)));
   return parts;
 }
 
@@ -246,28 +250,34 @@ export function workflowCells(workflow: Workflow, now: number): CellState[] {
 }
 
 /** The cells' accessible summary: "3 of 10 agents done, 2 running, 1 stalled, 1 failed". */
-export function cellsSummary(cells: readonly CellState[]): string {
+export function cellsSummary(cells: readonly CellState[], t: Translate): string {
   const count = (state: CellState) => cells.filter((cell) => cell === state).length;
-  return `${count("done")} of ${cells.length} agents done, ${count("running")} running, ${count("stalled")} stalled, ${count("failed")} failed`;
+  return t("cellsSummary", {
+    done: count("done"),
+    total: cells.length,
+    running: count("running"),
+    stalled: count("stalled"),
+    failed: count("failed"),
+  });
 }
 
 const NO_PHASE = "(no phase)";
 
 /** A phase's sub-header title; none when the workflow has a single phase, "Other agents" for agents without one. */
-export function phaseHeading(phase: Phase, phaseCount: number): string | null {
+export function phaseHeading(phase: Phase, phaseCount: number, t: Translate): string | null {
   if (phaseCount <= 1) return null;
-  return phase.title === NO_PHASE ? "Other agents" : phase.title;
+  return phase.title === NO_PHASE ? t("otherAgents") : phase.title;
 }
 
 /** Right of a phase sub-header: "{done}/{total}", or why it has no agent. */
-export function phaseProgress(phase: Phase): { short: string; sentence: string } {
+export function phaseProgress(phase: Phase, t: Translate): { short: string; sentence: string } {
   const total = phase.agents.length;
   if (total > 0) {
     const done = phase.agents.filter((agent) => agent.status === "done").length;
-    return { short: `${done}/${total}`, sentence: `${done} of ${total} done` };
+    return { short: `${done}/${total}`, sentence: t("phaseDone", { done, total }) };
   }
-  if (phase.status === "pending") return { short: "Not started", sentence: "No agents have started yet" };
-  return { short: "Not run", sentence: "No agents ran in this phase" };
+  if (phase.status === "pending") return { short: t("notStarted"), sentence: t("noneStarted") };
+  return { short: t("notRun"), sentence: t("phaseNoAgents") };
 }
 
 /** Equal own fields, compared with ===: a poll's fresh copy of an unchanged flat record. */

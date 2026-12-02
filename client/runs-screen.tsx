@@ -1,12 +1,13 @@
-import type { PluginClientOpenPanelOptions, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useTranslation, type PluginClientOpenPanelOptions, type PluginScreenProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Loading, ScrollView, SidebarRow, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import type { SessionSummary } from "../shared/contract";
 import { useDelay, useNow } from "./clock";
-import { basename, formatAgo, plural, sumTokens, tokenCount } from "./format";
+import { basename, formatAgo, sumTokens, tokenCount } from "./format";
 import { PANEL_ID, PLUGIN_ICON, RUNS_SCREEN_ID } from "./ids";
 import { errorLook, paseoStatusLook, runLooks } from "./looks";
+import { messages, type Translate } from "./messages";
 import { runningAgents, useRunningTotal, type OverviewStore } from "./overview";
 import { Glyph, Heading, LineRow, Notice, SecondLine } from "./primitives";
 import { RUNS_SINCE_HOURS, useRunsOverview } from "./queries";
@@ -19,23 +20,25 @@ const isActive = (session: SessionSummary) =>
   session.counts.running > 0 || session.workflowsRunning > 0 || session.tasksRunning > 0;
 
 /** "3 agents running · 1 workflow · 2 tasks", or the agent total once nothing runs. */
-function activityLine(session: SessionSummary): string {
+function activityLine(session: SessionSummary, t: Translate): string {
   const parts: string[] = [];
-  if (session.counts.running > 0) parts.push(`${plural(session.counts.running, "agent", "agents")} running`);
-  if (session.workflowsRunning > 0) parts.push(plural(session.workflowsRunning, "workflow", "workflows"));
-  if (session.tasksRunning > 0) parts.push(plural(session.tasksRunning, "task", "tasks"));
-  if (parts.length === 0 && session.counts.total > 0) parts.push(plural(session.counts.total, "agent", "agents"));
+  if (session.counts.running > 0) parts.push(t("agentsRunning", { count: session.counts.running }));
+  if (session.workflowsRunning > 0) parts.push(t("workflows", { count: session.workflowsRunning }));
+  if (session.tasksRunning > 0) parts.push(t("tasks", { count: session.tasksRunning }));
+  if (parts.length === 0 && session.counts.total > 0) parts.push(t("agents", { count: session.counts.total }));
   return parts.join(" · ");
 }
 
 /** One session: status, title, how long ago; under it the folder, what runs and its tokens. */
 function SessionRow({ session, now, onOpen }: { session: SessionSummary; now: number; onOpen(): void }) {
+  const translation = useTranslation(messages);
+  const { t } = translation;
   const { colors } = useView();
   const look = isActive(session) ? runLooks.running : paseoStatusLook(session.paseoStatus);
   const folder = basename(session.cwd);
   const title = session.title ?? folder;
-  const ago = formatAgo(session.lastActivityAt, now);
-  const meta = [session.title ? folder : "", activityLine(session), tokenCount(sumTokens(session.totalTokens))].filter(Boolean);
+  const ago = formatAgo(session.lastActivityAt, now, t);
+  const meta = [session.title ? folder : "", activityLine(session, t), tokenCount(sumTokens(session.totalTokens), translation)].filter(Boolean);
   return (
     <LineRow
       leading={<Glyph look={look} />}
@@ -43,8 +46,8 @@ function SessionRow({ session, now, onOpen }: { session: SessionSummary; now: nu
       trailing={ago !== "" ? <Text style={[text("footnote", colors.foregroundMuted), tabular]}>{ago}</Text> : null}
       second={<SecondLine parts={[{ text: meta.join(" · "), tone: "muted" }]} />}
       onPress={onOpen}
-      label={[title, look.word, ...meta, ago].filter(Boolean).join(", ")}
-      hint="Opens the agent tree in the Explorer"
+      label={[title, look.word(t), ...meta, ago].filter(Boolean).join(", ")}
+      hint={t("openInExplorer")}
     />
   );
 }
@@ -58,6 +61,7 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
  */
 export function createRunsScreen(store: OverviewStore, openPanel: OpenPanel) {
   return function RunsScreen({ theme, host, layout, navigation }: PluginScreenProps) {
+    const { t } = useTranslation(messages);
     const { shown, onLayout } = useShown();
     const query = useRunsOverview(host.id, store.publish, shown);
     const now = useNow(10_000, shown);
@@ -76,7 +80,7 @@ export function createRunsScreen(store: OverviewStore, openPanel: OpenPanel) {
         }
       }
       if (navigation) navigation.openAgent({ agentId: session.agentId });
-      else toast.error("This agent is not loaded in this app.");
+      else toast.error(t("agentNotLoaded"));
     };
 
     let body: ReactNode = null;
@@ -85,21 +89,21 @@ export function createRunsScreen(store: OverviewStore, openPanel: OpenPanel) {
       body = (
         <View style={{ gap: space.xs }}>
           <Heading
-            title="Sessions"
+            title={t("sessions")}
             count={`${sessions.length}`}
             right={
               <Text style={[text("footnote", theme.colors.foregroundMuted), tabular]}>
-                {[running > 0 ? `${plural(running, "agent", "agents")} running` : "", `updated ${formatAgo(query.data.generatedAt, now)}`]
+                {[running > 0 ? t("agentsRunning", { count: running }) : "", t("updated", { age: formatAgo(query.data.generatedAt, now, t) })]
                   .filter(Boolean)
                   .join(" · ")}
               </Text>
             }
           />
           {query.isError ? (
-            <Notice look={errorLook} sentence={`Could not refresh: ${errorMessage(query.error)}`} onRetry={() => void query.refetch()} />
+            <Notice look={errorLook} sentence={t("refreshError", { error: errorMessage(query.error) })} onRetry={() => void query.refetch()} />
           ) : null}
           {sessions.length === 0 ? (
-            <Notice sentence={`No Claude Code agent was active in the last ${RUNS_SINCE_HOURS} hours.`} />
+            <Notice sentence={t("noRecentAgents", { hours: RUNS_SINCE_HOURS })} />
           ) : (
             <View>
               {sessions.map((session) => (
@@ -110,7 +114,7 @@ export function createRunsScreen(store: OverviewStore, openPanel: OpenPanel) {
         </View>
       );
     } else if (query.isError) {
-      body = <Notice look={errorLook} sentence={`Could not read the runs: ${errorMessage(query.error)}`} onRetry={() => void query.refetch()} />;
+      body = <Notice look={errorLook} sentence={t("readRunsError", { error: errorMessage(query.error) })} onRetry={() => void query.refetch()} />;
     } else if (slowFirstRead) {
       body = <Loading />;
     }
@@ -132,12 +136,13 @@ export function createRunsScreen(store: OverviewStore, openPanel: OpenPanel) {
 /** "Agent runs" in the sidebar header, with the number of running agents as a plain trailing count. */
 export function createRunsSidebarItem(store: OverviewStore) {
   return function RunsSidebarItem({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
+    const { t } = useTranslation(messages);
     const running = useRunningTotal(store);
     const trailing =
       running > 0 ? (
         <View
           accessible
-          accessibilityLabel={`${plural(running, "agent", "agents")} running`}
+          accessibilityLabel={t("agentsRunning", { count: running })}
           style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}
         >
           <Icon name={runLooks.running.icon} size={12} color={theme.colors.accent} />

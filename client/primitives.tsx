@@ -1,9 +1,11 @@
+import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { useSecondTick } from "./clock";
 import { elapsedMs, formatDuration, formatElapsed } from "./format";
 import { toneColor, type Look } from "./looks";
+import { messages } from "./messages";
 import type { CellState, Part, Trailing } from "./rows";
 import { bodyLine, focusRing, mono, row, space, tabular, text, titleIndent, type Colors } from "./theme";
 import { useView } from "./view";
@@ -81,9 +83,10 @@ export function TypeIcon({ name }: { name: string }) {
 
 /** A state glyph whose word is its accessible name. */
 export function Glyph({ look, size = 14 }: { look: Look; size?: number }) {
+  const { t } = useTranslation(messages);
   const { colors } = useView();
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={look.word}>
+    <View accessible accessibilityRole="image" accessibilityLabel={look.word(t)}>
       <Icon name={look.icon} size={size} color={toneColor(look.tone, colors)} />
     </View>
   );
@@ -101,12 +104,13 @@ export function Chevron({ open, size, color }: { open: boolean; size: number; co
 
 /** Elapsed time: the short live form while it runs (ticking on the shared clock while shown), the full duration after. */
 export function Elapsed({ startedAt, endedAt, live }: { startedAt: string | null; endedAt: string | null; live: boolean }) {
+  const { t } = useTranslation(messages);
   const { colors, shown } = useView();
   const now = useSecondTick(live && shown);
   if (!live && endedAt === null) return null;
   const ms = elapsedMs(startedAt, live ? null : endedAt, now);
   if (ms === null) return null;
-  return <Text style={[text("footnote", colors.foregroundMuted), tabular]}>{live ? formatElapsed(ms) : formatDuration(ms)}</Text>;
+  return <Text style={[text("footnote", colors.foregroundMuted), tabular]}>{live ? formatElapsed(ms, t) : formatDuration(ms, t)}</Text>;
 }
 
 /** What sits right of a row's title: the live time, the finished duration, a status word, or nothing. */
@@ -314,6 +318,7 @@ export function Heading({ title, count, right }: { title: string; count?: string
 
 /** One plain sentence, optionally with a state glyph and a retry. Used for empty, not-found and error states. */
 export function Notice({ sentence, look, onRetry }: { sentence: string; look?: Look; onRetry?: () => void }) {
+  const { t } = useTranslation(messages);
   const { colors } = useView();
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: row.gap, paddingHorizontal: row.padX, paddingVertical: space.xs }}>
@@ -326,7 +331,7 @@ export function Notice({ sentence, look, onRetry }: { sentence: string; look?: L
         <Text selectable style={text("body", colors.foregroundMuted)}>
           {sentence}
         </Text>
-        {onRetry ? <TextLink label="Retry" onPress={onRetry} /> : null}
+        {onRetry ? <TextLink label={t("retry")} onPress={onRetry} /> : null}
       </View>
     </View>
   );

@@ -1,3 +1,4 @@
+import { useTranslation } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { memo, useRef, type ReactNode } from "react";
 import { Text, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView as NativeScrollView } from "react-native";
@@ -5,6 +6,7 @@ import type { AgentNode, Step } from "../shared/contract";
 import { useDelay } from "./clock";
 import { stepName, stepSubject, stepTitle } from "./format";
 import { AGENT_ICON, runLooks, stepStatusLooks } from "./looks";
+import { messages } from "./messages";
 import { Elapsed, LineRow, SecondLine, TextLink, TrailingText, TypeIcon } from "./primitives";
 import { INLINE_STEP_LIMIT, useAgentSteps } from "./queries";
 import { agentSecondLine, agentSpan, sameFlat, sameNode, stepDuration, trailingFor } from "./rows";
@@ -23,14 +25,15 @@ const LINE = 20;
 /** A tool call: its name, its subject (a file tool's file name), and how long it took (live while it runs, "Error"). */
 const InlineStep = memo(
   function InlineStep({ step }: { step: Step }) {
+    const { t } = useTranslation(messages);
     const { colors } = useView();
-    const name = stepName(step);
-    const duration = stepDuration(step);
+    const name = stepName(step, t);
+    const duration = stepDuration(step, t);
     const status = stepStatusLooks[step.status];
     return (
       <View
         accessible
-        accessibilityLabel={[name, stepTitle(step), status.word, duration].filter(Boolean).join(", ")}
+        accessibilityLabel={[name, stepTitle(step), status.word(t), duration].filter(Boolean).join(", ")}
         style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: LINE }}
       >
         <Text numberOfLines={1} style={[text("footnote", colors.foreground, "500"), { flexShrink: 0, maxWidth: "45%" }]}>
@@ -42,7 +45,7 @@ const InlineStep = memo(
         {step.status === "running" ? (
           <Elapsed startedAt={step.at} endedAt={null} live />
         ) : step.status === "error" ? (
-          <Text style={text("footnote", colors.statusDanger)}>Error</Text>
+          <Text style={text("footnote", colors.statusDanger)}>{t("error")}</Text>
         ) : duration !== "" ? (
           <Text style={[text("footnote", colors.foregroundMuted), tabular]}>{duration}</Text>
         ) : null}
@@ -71,6 +74,7 @@ interface InlineStepsProps {
  * and the way into the full transcript.
  */
 function InlineSteps({ hostId, agentId, node, runId, onOpen }: InlineStepsProps) {
+  const { t } = useTranslation(messages);
   const { colors, shown } = useView();
   const running = node.status === "running";
   const query = useAgentSteps(hostId, { agentId, childId: node.id, runId }, running, INLINE_STEP_LIMIT, shown);
@@ -89,8 +93,8 @@ function InlineSteps({ hostId, agentId, node, runId, onOpen }: InlineStepsProps)
   };
 
   let list: ReactNode = null;
-  if (steps && !steps.found) list = <Muted>Transcript not found</Muted>;
-  else if (steps && tools.length === 0) list = <Muted>{running ? "No tool calls yet" : "No tool calls"}</Muted>;
+  if (steps && !steps.found) list = <Muted>{t("transcriptNotFound")}</Muted>;
+  else if (steps && tools.length === 0) list = <Muted>{t(running ? "noToolCallsYet" : "noToolCalls")}</Muted>;
   else if (steps) {
     list = (
       <ScrollView
@@ -102,7 +106,7 @@ function InlineSteps({ hostId, agentId, node, runId, onOpen }: InlineStepsProps)
         onLayout={followEnd}
         onContentSizeChange={followEnd}
       >
-        {steps.truncated ? <Muted>Earlier steps not shown</Muted> : null}
+        {steps.truncated ? <Muted>{t("earlierStepsHidden")}</Muted> : null}
         {tools.map((step) => (
           <InlineStep key={step.id} step={step} />
         ))}
@@ -111,12 +115,12 @@ function InlineSteps({ hostId, agentId, node, runId, onOpen }: InlineStepsProps)
   } else if (query.isError) {
     list = (
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-        <Muted>Could not read the steps</Muted>
-        <TextLink label="Retry" onPress={() => void query.refetch()} />
+        <Muted>{t("couldNotReadSteps")}</Muted>
+        <TextLink label={t("retry")} onPress={() => void query.refetch()} />
       </View>
     );
   } else if (slowFirstRead) {
-    list = <Muted>Loading steps…</Muted>;
+    list = <Muted>{t("loadingSteps")}</Muted>;
   }
 
   return (
@@ -135,8 +139,8 @@ function InlineSteps({ hostId, agentId, node, runId, onOpen }: InlineStepsProps)
         </Text>
       ) : null}
       <TextLink
-        label="View transcript"
-        accessibilityLabel={`View transcript for ${node.label}`}
+        label={t("viewTranscript")}
+        accessibilityLabel={t("viewAgentTranscript", { agent: node.label })}
         onPress={() => onOpen({ childId: node.id, runId, label: node.label })}
       />
     </View>
@@ -166,12 +170,14 @@ interface AgentRowProps {
  */
 export const AgentRow = memo(
   function AgentRow({ hostId, agentId, node, runId, sessionModel, toggleKey, expanded, onToggle, onOpen }: AgentRowProps) {
+    const translation = useTranslation(messages);
+    const { t } = translation;
     const look = runLooks[node.status];
-    const second = agentSecondLine(node, sessionModel);
-    const trailing = trailingFor(node.status, agentSpan(node));
-    const kind = [node.agentType ?? "", node.background ? "background" : "", node.depth > 1 ? "nested" : ""].filter(Boolean);
+    const second = agentSecondLine(node, sessionModel, translation);
+    const trailing = trailingFor(node.status, agentSpan(node), t);
+    const kind = [node.agentType ?? "", node.background ? t("background") : "", node.depth > 1 ? t("nested") : ""].filter(Boolean);
     // Screen readers get the full step title (a file tool's whole path), not the row's file name.
-    const doing = node.status === "running" && node.currentStep ? [stepName(node.currentStep), stepTitle(node.currentStep)] : second.map((part) => part.text);
+    const doing = node.status === "running" && node.currentStep ? [stepName(node.currentStep, t), stepTitle(node.currentStep)] : second.map((part) => part.text);
     return (
       <View>
         <LineRow
@@ -181,8 +187,8 @@ export const AgentRow = memo(
           second={second.length > 0 ? <SecondLine parts={second} /> : null}
           onPress={() => onToggle(toggleKey, !expanded)}
           expanded={expanded}
-          label={[node.label, look.word, ...kind, trailing?.kind === "duration" ? trailing.text : "", ...doing].filter(Boolean).join(", ")}
-          hint={expanded ? "Hides its recent tool calls" : "Shows its recent tool calls"}
+          label={[node.label, look.word(t), ...kind, trailing?.kind === "duration" ? trailing.text : "", ...doing].filter(Boolean).join(", ")}
+          hint={t(expanded ? "hideToolCalls" : "showToolCalls")}
         />
         {expanded ? <InlineSteps hostId={hostId} agentId={agentId} node={node} runId={runId} onOpen={onOpen} /> : null}
       </View>
